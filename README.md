@@ -1,5 +1,11 @@
 # CanteenCard
 
+## Team Members
+
+- ZHOU YI
+- WU SIYUAN
+- LIU CONGWEN
+
 The campus canteen card. Students keep money on their card, send money to a friend with a
 short message, and read their receipts. Cashiers add money to a card at the desk. An admin
 manages the users and has two small server tools.
