@@ -10,6 +10,7 @@ import time
 import base64
 import hashlib
 import re
+import secrets
 import subprocess
 from decimal import Decimal, InvalidOperation
 
@@ -17,7 +18,7 @@ import psycopg2
 import psycopg2.extras
 from flask import (
     Flask, request, session, redirect, url_for,
-    render_template, jsonify, flash,
+    render_template, jsonify, flash, abort,
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -136,11 +137,18 @@ def verify_jwt(token: str):
     return payload
 
 
-def current_identity():
-    """The caller: from a Bearer token if there is one, else from the session."""
+def bearer_token():
     auth = request.headers.get("Authorization", "")
     if auth.startswith("Bearer "):
-        return verify_jwt(auth[7:].strip())
+        return auth[7:].strip()
+    return None
+
+
+def current_identity():
+    """The caller: from a Bearer token if there is one, else from the session."""
+    token = bearer_token()
+    if token is not None:
+        return verify_jwt(token)
     if "user_id" in session:
         return {"user_id": session["user_id"], "username": session.get("username"),
                 "role": session.get("role")}
@@ -153,6 +161,32 @@ def login_required(role=None):
     if role and session.get("role") != role:
         return False
     return True
+
+
+@app.template_global()
+def csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return session["csrf_token"]
+
+
+@app.before_request
+def protect_session_writes():
+    if request.endpoint is None or request.method in {"GET", "HEAD", "OPTIONS"}:
+        return
+    if request.endpoint == "api_topup" and bearer_token() is not None:
+        # This endpoint verifies the explicit token and never falls back to a cookie.
+        return
+    if request.endpoint != "login" and "user_id" not in session:
+        # Protected routes handle anonymous requests using their usual responses.
+        return
+
+    expected = session.get("csrf_token")
+    supplied = request.headers.get("X-CSRF-Token") or request.form.get("csrf_token", "")
+    if not expected or not hmac.compare_digest(expected.encode(), supplied.encode()):
+        if request.endpoint == "api_topup":
+            return jsonify({"error": "invalid CSRF token"}), 403
+        abort(403, description="The form token is missing or expired. Reload the form and try again.")
 
 
 def parse_amount(text):
@@ -188,6 +222,7 @@ def login():
         )
         if rows and password_matches(rows[0], password):
             user = rows[0]
+            session.clear()
             session["user_id"] = user["id"]
             session["username"] = user["username"]
             session["role"] = user["role"]
@@ -201,8 +236,12 @@ def login():
     return render_template("login.html", error=error)
 
 
-@app.route("/logout")
+@app.route("/logout", methods=["GET", "POST"])
 def logout():
+    if not login_required():
+        return redirect(url_for("login"))
+    if request.method != "POST":
+        return render_template("logout.html")
     session.clear()
     return redirect(url_for("login"))
 
