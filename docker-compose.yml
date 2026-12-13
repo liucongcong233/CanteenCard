@@ -18,7 +18,13 @@ services:
 
   signing-keys:
     image: python:3.11-slim
-    command: ["python", "-B", "/init-signing-keys.py", "/keys/keys.json"]
+    # Give the web UID access to both newly generated and previously provisioned keys.
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python -B /init-signing-keys.py /keys/keys.json
+        chown 10001:10001 /keys/keys.json
     volumes:
       - ./web/signing_keys.py:/init-signing-keys.py:ro
       - signing_keys:/keys
@@ -39,7 +45,6 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - .:/project
       - signing_keys:/run/canteencard-keys:ro
 
 volumes:
