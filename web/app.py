@@ -9,6 +9,7 @@ import hmac
 import time
 import base64
 import hashlib
+import re
 import subprocess
 from decimal import Decimal, InvalidOperation
 
@@ -18,6 +19,7 @@ from flask import (
     Flask, request, session, redirect, url_for,
     render_template, jsonify, flash,
 )
+from werkzeug.security import check_password_hash, generate_password_hash
 
 # --- Configuration ------------------------------------------------------------
 DB_HOST = os.environ.get("DB_HOST", "db")
@@ -65,7 +67,36 @@ def query(sql, params=None):
 
 # --- Passwords ----------------------------------------------------------------
 def hash_password(password):
-    return hashlib.md5(password.encode()).hexdigest()
+    return generate_password_hash(password, method="scrypt:32768:8:3")
+
+
+def password_matches(user, password):
+    stored = user["password"]
+    if re.fullmatch(r"[0-9a-f]{32}", stored):
+        # Verify legacy records once, then replace them with a salted scrypt hash.
+        legacy = hashlib.md5(password.encode("utf-8"), usedforsecurity=False).hexdigest()
+        if not hmac.compare_digest(stored, legacy):
+            return False
+
+        updated = query(
+            "UPDATE users SET password = %s WHERE id = %s AND password = %s RETURNING id",
+            (hash_password(password), user["id"], stored),
+        )
+        if updated:
+            return True
+
+        # Respect password changes and deletions that occurred during migration.
+        current = query("SELECT password FROM users WHERE id = %s", (user["id"],))
+        if not current:
+            return False
+        stored = current[0]["password"]
+
+    if not stored.startswith("scrypt:"):
+        return False
+    try:
+        return check_password_hash(stored, password)
+    except ValueError:
+        return False
 
 
 # --- API tokens (JWT, HS256) --------------------------------------------------
@@ -151,11 +182,10 @@ def login():
         username = request.form.get("username", "")
         password = request.form.get("password", "")
         rows = query(
-            "SELECT id, username, role FROM users "
-            "WHERE username = %s AND password = %s",
-            (username, hash_password(password)),
+            "SELECT id, username, role, password FROM users WHERE username = %s",
+            (username,),
         )
-        if rows:
+        if rows and password_matches(rows[0], password):
             user = rows[0]
             session["user_id"] = user["id"]
             session["username"] = user["username"]
