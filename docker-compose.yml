@@ -16,6 +16,13 @@ services:
       timeout: 3s
       retries: 20
 
+  signing-keys:
+    image: python:3.11-slim
+    command: ["python", "-B", "/init-signing-keys.py", "/keys/keys.json"]
+    volumes:
+      - ./web/signing_keys.py:/init-signing-keys.py:ro
+      - signing_keys:/keys
+
   web:
     build: ./web
     environment:
@@ -23,14 +30,18 @@ services:
       DB_NAME: canteencard
       DB_USER: canteencard
       POSTGRES_PASSWORD: canteen_pg_pw_2025
-      SECRET_KEY: dev-session-key
+      CANTEENCARD_SIGNING_KEYS_FILE: /run/canteencard-keys/keys.json
     ports:
       - "8081:5000"
     depends_on:
+      signing-keys:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
     volumes:
       - .:/project
+      - signing_keys:/run/canteencard-keys:ro
 
 volumes:
   pgdata:
+  signing_keys:

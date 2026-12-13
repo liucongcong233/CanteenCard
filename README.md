@@ -23,6 +23,9 @@ docker compose up
 ```
 
 The first start builds the image, starts PostgreSQL and loads the seed data.
+Compose also generates separate JWT and Flask session signing keys in the local
+`signing_keys` volume. Rebuilding the web container reuses this pair. Replacing
+the keys invalidates existing API tokens and browser sessions.
 When it is ready, open:
 
 ```
