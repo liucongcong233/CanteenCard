@@ -4,7 +4,7 @@
 
 | Name | GitHub login |
 |---|---|
-|  |  |
+| ZHOU YI | KevinChou0412 |
 | WU SIYUAN | 1974932179 |
 |  |  |
 
