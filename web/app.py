@@ -189,12 +189,66 @@ def protect_session_writes():
         abort(403, description="The form token is missing or expired. Reload the form and try again.")
 
 
+MAX_AMOUNT = Decimal("999999.99")
+
+
 def parse_amount(text):
-    """Read a money amount typed by the user. Returns None if it is not a number."""
-    try:
-        return Decimal(text).quantize(Decimal("0.01"))
-    except (InvalidOperation, TypeError):
+    """Read a positive amount representable by the database's NUMERIC(8,2)."""
+    if not isinstance(text, str):
         return None
+    text = text.strip()
+    if not re.fullmatch(r"\d{1,6}(?:\.\d{1,2})?", text):
+        return None
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        return None
+    if amount <= 0 or amount > MAX_AMOUNT:
+        return None
+    return amount.quantize(Decimal("0.01"))
+
+
+def transfer_funds(sender_id, receiver_id, amount, message):
+    conn = get_db()
+    conn.autocommit = False
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT id, balance FROM users WHERE id IN (%s, %s) "
+            "ORDER BY id FOR UPDATE",
+            (sender_id, receiver_id),
+        )
+        accounts = {row["id"]: row for row in cur.fetchall()}
+        if sender_id not in accounts or receiver_id not in accounts:
+            conn.rollback()
+            return False
+        if accounts[sender_id]["balance"] < amount:
+            conn.rollback()
+            return False
+        if accounts[receiver_id]["balance"] + amount > MAX_AMOUNT:
+            conn.rollback()
+            return False
+
+        cur.execute(
+            "UPDATE users SET balance = balance - %s WHERE id = %s",
+            (amount, sender_id),
+        )
+        cur.execute(
+            "UPDATE users SET balance = balance + %s WHERE id = %s",
+            (amount, receiver_id),
+        )
+        cur.execute(
+            "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
+            "VALUES ('transfer', %s, %s, %s, %s)",
+            (sender_id, receiver_id, amount, message),
+        )
+        conn.commit()
+        return True
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 # --- Login --------------------------------------------------------------------
@@ -279,13 +333,9 @@ def transfer():
     if amount is None or not friend or friend[0]["id"] == me:
         flash("Transfer refused: check the name and the amount.")
         return redirect(url_for("wallet"))
-    query("UPDATE users SET balance = balance - %s WHERE id = %s", (amount, me))
-    query("UPDATE users SET balance = balance + %s WHERE id = %s", (amount, friend[0]["id"]))
-    query(
-        "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
-        "VALUES ('transfer', %s, %s, %s, %s)",
-        (me, friend[0]["id"], amount, message),
-    )
+    if not transfer_funds(me, friend[0]["id"], amount, message):
+        flash("Transfer refused: check the name and that the card has enough balance.")
+        return redirect(url_for("wallet"))
     log(f"transfer from={session['username']} to_id={friend[0]['id']} amount={amount}")
     flash("Money sent.")
     return redirect(url_for("wallet"))
