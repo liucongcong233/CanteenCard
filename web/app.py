@@ -298,15 +298,11 @@ def search():
     q = request.args.get("q", "")
     results, error = [], None
     if q:
-        sql = (
+        results = query(
             "SELECT id, username FROM users "
-            "WHERE role = 'student' AND username ILIKE '%" + q + "%' "
-            "ORDER BY username"
+            "WHERE role = 'student' AND username ILIKE %s ORDER BY username",
+            (f"%{q}%",),
         )
-        try:
-            results = query(sql)
-        except Exception as e:
-            error = f"Search error: {e}"
     return render_template("search.html", q=q, results=results, error=error)
 
 
