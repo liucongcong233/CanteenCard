@@ -481,14 +481,27 @@ def admin():
 def admin_users():
     if not has_staff_role(session, "admin"):
         return redirect(url_for("login"))
-    if request.form.get("action") == "create":
-        query(
-            "INSERT INTO users (username, password, role) VALUES (%s, %s, %s)",
-            (request.form.get("username"), hash_password(request.form.get("password", "")),
-             request.form.get("role", "student")),
+    action = request.form.get("action")
+    if action == "create":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        role = request.form.get("role", "student")
+        if not username or not password or role not in {"student", "cashier", "admin"}:
+            abort(400, description="Enter a username, password and valid role.")
+        created = query(
+            "INSERT INTO users (username, password, role) VALUES (%s, %s, %s) "
+            "ON CONFLICT (username) DO NOTHING RETURNING id",
+            (username, hash_password(password), role),
         )
-    elif request.form.get("action") == "delete":
-        query("DELETE FROM users WHERE id = %s", (request.form.get("user_id"),))
+        if not created:
+            flash("That username already exists.")
+    elif action == "delete":
+        user_id = request.form.get("user_id", "")
+        if not re.fullmatch(r"[0-9]{1,10}", user_id) or not 1 <= int(user_id) <= 2147483647:
+            abort(400, description="Invalid user ID.")
+        query("DELETE FROM users WHERE id = %s", (int(user_id),))
+    else:
+        abort(400, description="Unknown user action.")
     return redirect(url_for("admin"))
 
 
