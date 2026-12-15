@@ -378,6 +378,14 @@ def api_receipt(receipt_id):
 
 
 # --- Cashier: top-ups ---------------------------------------------------------
+def has_staff_role(identity, role):
+    """Check that the staff account still exists with the required role."""
+    if not identity or identity.get("role") != role:
+        return False
+    return bool(query("SELECT 1 FROM users WHERE id = %s AND role = %s",
+                      (identity.get("user_id"), role)))
+
+
 def credit_card(cashier_id, username, amount):
     """Add money to a student card. Returns False if the card does not exist."""
     card = query(
@@ -397,7 +405,7 @@ def credit_card(cashier_id, username, amount):
 
 @app.route("/cashier")
 def cashier():
-    if not login_required("cashier"):
+    if not has_staff_role(session, "cashier"):
         return redirect(url_for("login"))
     topups = query(
         "SELECT t.id, t.amount, t.created_at, f.username AS cashier, d.username AS card "
@@ -410,7 +418,7 @@ def cashier():
 
 @app.route("/topup", methods=["POST"])
 def topup():
-    if not login_required():
+    if not has_staff_role(session, "cashier"):
         return redirect(url_for("login"))
     amount = parse_amount(request.form.get("amount"))
     username = request.form.get("username", "").strip()
@@ -426,7 +434,7 @@ def topup():
 @app.route("/api/topup", methods=["POST"])
 def api_topup():
     ident = current_identity()
-    if not ident or ident.get("role") != "cashier":
+    if not has_staff_role(ident, "cashier"):
         return jsonify({"error": "unauthorized"}), 401
     data = request.get_json(silent=True) or {}
     amount = parse_amount(str(data.get("amount")))
@@ -445,14 +453,14 @@ def render_admin(tool_output=None):
 
 @app.route("/admin")
 def admin():
-    if not login_required("admin"):
+    if not has_staff_role(session, "admin"):
         return redirect(url_for("login"))
     return render_admin()
 
 
 @app.route("/admin/users", methods=["POST"])
 def admin_users():
-    if not login_required("admin"):
+    if not has_staff_role(session, "admin"):
         return redirect(url_for("login"))
     if request.form.get("action") == "create":
         query(
@@ -468,7 +476,7 @@ def admin_users():
 @app.route("/admin/export-info", methods=["POST"])
 def admin_export_info():
     """Show the size and date of a monthly export file."""
-    if not login_required("admin"):
+    if not has_staff_role(session, "admin"):
         return redirect(url_for("login"))
     name = request.form.get("name", "")
     result = subprocess.run(
@@ -482,7 +490,7 @@ def admin_export_info():
 @app.route("/admin/log-count", methods=["POST"])
 def admin_log_count():
     """Count the log lines that contain a word."""
-    if not login_required("admin"):
+    if not has_staff_role(session, "admin"):
         return redirect(url_for("login"))
     word = request.form.get("word", "")
     result = subprocess.run(
