@@ -387,20 +387,31 @@ def has_staff_role(identity, role):
 
 
 def credit_card(cashier_id, username, amount):
-    """Add money to a student card. Returns False if the card does not exist."""
-    card = query(
-        "SELECT id FROM users WHERE username = %s AND role = 'student'", (username,),
-    )
-    if not card:
-        return False
-    query("UPDATE users SET balance = balance + %s WHERE id = %s", (amount, card[0]["id"]))
-    query(
-        "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
-        "VALUES ('topup', %s, %s, %s, 'Top-up at the desk')",
-        (cashier_id, card[0]["id"], amount),
-    )
+    """Credit a student and record the receipt together. Return any refusal reason."""
+    conn = get_db()
+    try:
+        conn.autocommit = False
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT id, balance FROM users WHERE username = %s "
+                "AND role = 'student' FOR UPDATE", (username,),
+            )
+            card = cur.fetchone()
+            if card is None:
+                return "no such card"
+            if card["balance"] + amount > MAX_AMOUNT:
+                return "card balance limit exceeded"
+            cur.execute("UPDATE users SET balance = balance + %s WHERE id = %s",
+                        (amount, card["id"]))
+            cur.execute(
+                "INSERT INTO transactions (kind, from_id, to_id, amount, message) "
+                "VALUES ('topup', %s, %s, %s, 'Top-up at the desk')",
+                (cashier_id, card["id"], amount),
+            )
+    finally:
+        conn.close()
     log(f"topup by_id={cashier_id} card={username} amount={amount}")
-    return True
+    return None
 
 
 @app.route("/cashier")
@@ -422,12 +433,11 @@ def topup():
         return redirect(url_for("login"))
     amount = parse_amount(request.form.get("amount"))
     username = request.form.get("username", "").strip()
-    if amount is None or amount <= 0:
-        flash("Top-up refused: the amount must be more than zero.")
-    elif credit_card(session["user_id"], username, amount):
-        flash(f"Added {amount} to the card of {username}.")
+    if amount is None:
+        flash("Top-up refused: enter a positive amount with at most two decimal places.")
     else:
-        flash("Top-up refused: no card with this name.")
+        error = credit_card(session["user_id"], username, amount)
+        flash(f"Top-up refused: {error}." if error else f"Added {amount} to the card of {username}.")
     return redirect(url_for("index"))
 
 
@@ -436,13 +446,22 @@ def api_topup():
     ident = current_identity()
     if not has_staff_role(ident, "cashier"):
         return jsonify({"error": "unauthorized"}), 401
-    data = request.get_json(silent=True) or {}
+    if not request.is_json:
+        return jsonify({"error": "expected JSON"}), 400
+    try:
+        data = json.loads(request.get_data(), parse_float=Decimal)
+    except (ValueError, RecursionError):
+        return jsonify({"error": "invalid JSON"}), 400
+    if not isinstance(data, dict) or not isinstance(data.get("username"), str):
+        return jsonify({"error": "expected a card username"}), 400
+    username = data["username"].strip()
     amount = parse_amount(str(data.get("amount")))
-    if amount is None or amount <= 0:
+    if amount is None:
         return jsonify({"error": "bad amount"}), 400
-    if not credit_card(ident.get("user_id"), str(data.get("username", "")), amount):
-        return jsonify({"error": "no such card"}), 404
-    return jsonify({"ok": True, "card": data.get("username"), "added": str(amount)})
+    error = credit_card(ident["user_id"], username, amount)
+    if error:
+        return jsonify({"error": error}), 404 if error == "no such card" else 400
+    return jsonify({"ok": True, "card": username, "added": str(amount)})
 
 
 # --- Admin: users and server tools --------------------------------------------
