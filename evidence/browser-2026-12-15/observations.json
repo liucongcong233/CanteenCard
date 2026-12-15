@@ -1,0 +1,201 @@
+{
+  "baseline_source": "45cf2e5",
+  "repaired_source": "89ae358",
+  "capture_method": "Automated Chromium browser, separate PostgreSQL 15 databases, synthetic accounts",
+  "browser": {
+    "baseline": {
+      "sender_balance": "17.50",
+      "receiver_balance": "3.50",
+      "transfer_amount": "2.50",
+      "own_receipt_status": 200,
+      "note_displayed": "Soup & bread",
+      "raw_note_in_wallet_source": true,
+      "encoded_note_in_wallet_source": false
+    },
+    "repaired": {
+      "sender_balance": "17.50",
+      "receiver_balance": "3.50",
+      "transfer_amount": "2.50",
+      "own_receipt_status": 200,
+      "note_displayed": "Soup & bread",
+      "raw_note_in_wallet_source": false,
+      "encoded_note_in_wallet_source": true
+    }
+  },
+  "routes": {
+    "baseline": [
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": []
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": []
+      },
+      {
+        "path": "/topup",
+        "status": 302,
+        "calls": [
+          {
+            "call": "login_required",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": []
+      },
+      {
+        "path": "/admin/export-info",
+        "status": 200,
+        "calls": [
+          {
+            "call": "login_required",
+            "role": "admin"
+          },
+          {
+            "call": "subprocess.run",
+            "shell": true
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": []
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": []
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": []
+      }
+    ],
+    "repaired": [
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/topup",
+        "status": 302,
+        "calls": [
+          {
+            "call": "has_staff_role",
+            "role": "cashier"
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/admin/export-info",
+        "status": 200,
+        "calls": [
+          {
+            "call": "has_staff_role",
+            "role": "admin"
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 302,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      },
+      {
+        "path": "/login",
+        "status": 429,
+        "calls": [
+          {
+            "call": "reserve_login_attempt",
+            "role": null
+          }
+        ]
+      }
+    ]
+  },
+  "login_limit": {
+    "fixture": "Five in-window entries for one synthetic account",
+    "browser_request": "One sign-in with its correct password",
+    "status": 429,
+    "visible_text": "Too many login attempts. Try again later."
+  },
+  "credential_rotation": {
+    "before": {
+      "deployment_db_connection": true,
+      "db_and_admin_credentials_distinct": true,
+      "admin_verifier_matches_provisioned_value": true,
+      "alice_balance": "17.50",
+      "test_transfer_count": 1
+    },
+    "fixture": {
+      "database_fixture_value_replaced": true,
+      "administrator_fixture_value_replaced": true
+    },
+    "after": {
+      "deployment_db_connection": true,
+      "db_and_admin_credentials_distinct": true,
+      "admin_verifier_matches_provisioned_value": true,
+      "alice_balance": "17.50",
+      "test_transfer_count": 1
+    }
+  }
+}

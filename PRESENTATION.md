@@ -16,6 +16,6 @@ Point out the deployment boundary. The course stack runs on a laptop. Possessing
 
 Show the credential volume references in [Compose](docker-compose.yml) and the [submission checks](AUDIT.md#submission-checks). Commit `ba5e324` provisions separate database and administrator credentials for each installation. It also updates installations with an existing data volume.
 
-Walk through the observed result. Alice started at EUR 20.00, sent EUR 1.00 and received a EUR 0.50 cashier top-up. After the services restarted, the wallet balance in the database was still EUR 19.50 and the test transfer appeared once. The application could connect with its deployment credential, and the administrator verifier matched its independently generated credential. The checks printed only their outcomes.
+Open the [rotation record](evidence/browser-2026-12-15/repaired-rotation-record.png). In this run Alice sent EUR 2.50 from her EUR 20.00 wallet. The fixture replaced both disposable deployment credentials. After the restart the database connection succeeded, the administrator verifier matched its newly provisioned value, Alice still had EUR 17.50 and the transfer appeared once. The image shows the actual check output with credential values omitted.
 
 Close with the reason for rotation. Copies of old Git history can persist. Replacing the deployed credentials removes the application's reliance on the published values.
