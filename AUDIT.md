@@ -10,16 +10,18 @@
 
 ## Findings
 
-| # | Flaw | Where (file and function, or URL) | How to attack (exact steps or command) | What the attacker gets | Severity | Fixed? (commit) |
+The evidence column records what was actually observed on the named revision. The impact column explains what the affected code allowed. Rows 2 and 3 include linked configuration and form checks. Rows 5 to 8 have database or HTTP comparisons, with the limits of each comparison stated in the row.
+
+| # | Flaw | Where (file and function, or URL) | How to attack / baseline evidence available | What the attacker gets | Severity | Fixed? (commit) |
 |---|---|---|---|---|---|---|
 | 1 | Unsalted MD5 password storage | `web/app.py`: `hash_password()`, `login()`, and account creation in `admin_users()` | At baseline `45cf2e5`, hashing the same synthetic password twice produced the same MD5 digest. To repeat with the baseline app running: `docker compose exec -T web python -c "from app import hash_password; print(hash_password('class-test-only') == hash_password('class-test-only'))"` prints `True`. The repaired helper returns independent salts. | Someone with a copy of the users table can identify reused passwords and test guesses offline at low cost. | High | `43401bf` |
 | 2 | Signing keys shipped with the application | `web/app.py` configuration and `docker-compose.yml` web environment | At `43401bf`, we compared the signing-key settings in both files with the running web container. A normal student login used the JWT key from the source code and the Flask key from Compose. Both values were in Git. | Anyone with those keys could sign API tokens or session cookies that the application would trust. | High | `67d4207` |
 | 3 | Forms lacked cross-site request forgery (CSRF) protection | `web/app.py`, `/login`, `/transfer`, and the cashier and admin forms | At `67d4207`, we opened `/login`, signed in as the sample student, and opened `/wallet` to inspect the form that posts to `/transfer`. Neither form had a CSRF field. The transfer handler accepted the session cookie as proof of identity without checking the origin of the action. | A third party could cause a transfer if the student's browser sent its session cookie with the request. | High | `71f1d87` |
 | 4 | The web service ran as root with write access to the project | `web/Dockerfile` and the `web` service in `docker-compose.yml` | At `71f1d87`, we checked the web process identity, write access to `/app/app.py`, and the mount at `/project`. The process had UID and GID 0, the source was writable, and the host checkout was mounted read-write. | Code running in the web process could change application files in the host checkout. | High | `96b9c55` |
-| 5 | SQL injection in student search | `web/app.py`, `search()` (`/search`) | Sign in as `alice` and search for `%' OR 1=1 --`. On the vulnerable version, the result includes non-student accounts because the input changes the SQL expression. | A student can enumerate cashier and admin account names. | High | `1a71446` |
-| 6 | Stored cross-site scripting in transfer messages | `web/templates/wallet.html`, transaction history | Send a transfer with `<script>alert(1)</script>` as the message, then view the receipt from the recipient's wallet. On the vulnerable version, the browser executes the stored script. | A student can run JavaScript in another student's authenticated browser. | High | `7cb5eef` |
-| 7 | Insecure direct object reference in receipt API | `web/app.py`, `api_receipt()` (`/api/receipt/<id>`) | Sign in as `alice` and request `/api/receipt/1`, which is a receipt between other seeded users. The vulnerable API returns the receipt to any authenticated account. | An authenticated user can read other users' transaction amounts and private messages. | High | `886b45d` |
-| 8 | Invalid and unaffordable transfers bypass money rules | `web/app.py`, `parse_amount()` and `transfer()` (`/transfer`) | Sign in as `alice` and submit a transfer to `bob` with amount `-5.00`, then try an amount greater than Alice's balance. The vulnerable route credits negative transfers to the sender and permits an unaffordable positive transfer to create a negative balance. | A student can increase their balance without authorization and debit another student's card. | High | `4f75d63` |
+| 5 | SQL injection in student search | `web/app.py`, `search()` (`/search`) | At `45cf2e5`, an authenticated search for the test surname `O'Brien` returned an error on the page. At `24bf285`, the same search returned the student's row. The original handler put the input into SQL. | The search could disclose accounts outside the student directory. The recorded HTTP check established a query error. It did not measure the data that could be disclosed. | High | `1a71446` |
+| 6 | Stored cross-site scripting in transfer messages | `web/templates/wallet.html`, transaction history | A test transfer carried the note `Soup < 5 & bread`. Its recipient's wallet returned the two characters unchanged at `45cf2e5` and as HTML entities at `24bf285`. The check read the HTTP response. | Stored markup could affect the recipient's page. Browser script execution was not observed in the recorded comparison. | High | `7cb5eef` |
+| 7 | Insecure direct object reference in receipt API | `web/app.py`, `api_receipt()` (`/api/receipt/<id>`) | On the original version, tracing a participant's own receipt request showed the database lookup received only the receipt ID. On the repair, both participants received 200, a third student received 404 and a signed-out client received 401. | The original lookup lacked an ownership check for private receipts. The baseline trace covered a participant's request. | High | `886b45d` |
+| 8 | Invalid and unaffordable transfers bypass money rules | `web/app.py`, `parse_amount()` and `transfer()` (`/transfer`) | At `45cf2e5`, the amount parser accepted zero. On the repair, a valid EUR 2.50 transfer updated both balances and wrote one receipt. Invalid or unaffordable amounts left balances and the receipt count unchanged. | The original amount and balance checks allowed unauthorized changes to card balances. The PostgreSQL comparison recorded the successful transfer and the repaired rejection cases. | High | `4f75d63` |
 
 ## Additional issues reviewed locally
 
@@ -90,6 +92,23 @@ The following checks ran on the repaired code using Flask's test client and an i
 - A student and an admin each submitted the cashier form with a valid form token. Both requests redirected to login. The test card stayed at €0.00 with zero receipts. A cashier added €2.50 through the form and €1.25 through the API. The card then held €3.75 with two receipts.
 - The API refused invalid amounts, excess decimal precision, an unknown card and a cashier as the target. A temporary database constraint forced one receipt write to fail. The previous balance and receipt count survived the rollback. With room for exactly €1.00, two concurrent €1.00 requests returned 200 and 400. The final balance was €999999.99 with one new receipt.
 - An admin created a student who could sign in, deleted the student, read the sample monthly export's size and date, and counted a unique log entry once. The export tool handled a missing monthly file and rejected an unrelated filename. All four admin routes refused a cashier. After the admin deleted the test cashier, its existing session and API token lost cashier access.
+
+## Submission checks
+
+On 15 December 2026, Bandit checked the application at `6476327` and reported three low-severity warnings and one medium-severity warning. The three low warnings cover the subprocess import and the existing log-count call. That call passes separate arguments to grep with shell processing disabled. The medium warning concerns the web process listening on all interfaces inside its container. Compose publishes the web and database ports on the host's loopback interface.
+
+The dependency scan of that revision reported one distinct advisory for Flask 3.0.3. Commit `c2e21d6` updates Flask to 3.1.3. A second scan of `web/requirements.txt` reported no known vulnerabilities. This dependency check is separate from the application's audit findings. [Flask advisory](https://osv.dev/vulnerability/PYSEC-2026-2151)
+
+A fresh Compose deployment of `c2e21d6` passed the following HTTP checks with PostgreSQL 15. The student and staff sessions used separate cookie jars.
+
+| Operation | Observed result |
+|---|---|
+| Student sign-in and search | Alice opened her EUR 20.00 wallet and found Bob in the directory. |
+| Transfer and receipt | Alice sent Bob EUR 1.00. Her balance became EUR 19.00. Her receipt showed Alice, Bob, EUR 1.00 and the test note. |
+| Staff operations | The provisioned administrator created a temporary cashier. That cashier credited Alice EUR 0.50. Alice's balance became EUR 19.50 and the top-up had its own receipt. The administrator also opened the sample monthly export metadata. |
+| Logout | Alice confirmed logout. Opening the wallet again showed the sign-in form. |
+
+After a restart of the database and web services with the same volumes, the web application connected to PostgreSQL using its deployment credential. The generated database and administrator credentials differed, and the administrator verifier matched its own credential. Alice still had EUR 19.50 and exactly one test transfer with the recorded note. The host health check returned 200 on port 8081 and PostgreSQL was published on loopback port 5433.
 
 ## The most severe flaw
 
