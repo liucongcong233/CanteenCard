@@ -45,6 +45,20 @@ The earlier checks for rows 5–8 used a mocked database. A second run used Flas
 
 These observations cover the database-backed behavior described above. They do not establish that a team member personally demonstrated every attack in the original findings table.
 
+## HTTP comparison on independent baseline and repaired seed databases
+
+An automated check built the web image and loaded `db/init.sql` separately from each Git revision. Each run used PostgreSQL 15, fresh balances, a loopback HTTP server, and separate cookie jars for the sender, recipient, cashier and administrator. The containers had no published host ports. The check used temporary role accounts and the documented student login. It ran the application with test-only secrets and a non-root process in both cases, so this run measures application behavior rather than the privileges or credentials in the original deployment.
+
+| Request or observation | Original `45cf2e5` | Repaired `24bf285` |
+|---|---|---|
+| Open login form and sign in as the sample student | No CSRF field. Stored password format stayed MD5 after successful login. | CSRF field present. Stored password format changed from MD5 to scrypt after successful login. |
+| Search for the existing test student `O'Brien` | HTTP 200, but the page displayed an error and had no matching result row. | HTTP 200 with a matching student row and no error. |
+| Send €2.50 to the test student with the plain-text note `Soup < 5 & bread` | Balances changed from €20.00 and €0.00 to €17.50 and €2.50. The recipient's response contained the raw less-than sign and ampersand. | Same balance changes. The recipient's response encoded the two characters as HTML entities. |
+| Sender and recipient each open the new receipt | Both received 200 and the original note. | Both received 200 and the original note. |
+| A cashier adds €1.00 to the recipient; an admin opens the sample November export | Recipient finished with €3.50. The transfer and top-up added two transaction rows in total. The export request returned 200 and identified the sample file. | Same final balance, row count and export result. |
+
+The HTML checks inspected the response body. The note contained ordinary text, and the receipt requests used the two participants' own sessions.
+
 ## Deployment and login checks
 
 A fresh test stack returned 200 from its HTTP health endpoint. The original student account opened its €20.00 wallet, and the provisioned administrator could open user management. The database and administrator received independent credentials. On the same disposable data volume, the test replaced the database and administrator credentials with throwaway values and simulated an installation awaiting migration. After restarting, the application could connect with the deployment credential, the seed administrator's stored verifier matched the provisioned password, the test receiver retained €24.00 and the original test transfer receipt remained. No historical password was used to sign in.
