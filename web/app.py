@@ -13,6 +13,7 @@ import re
 import secrets
 import stat
 import subprocess
+from functools import lru_cache
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -253,6 +254,54 @@ def transfer_funds(sender_id, receiver_id, amount, message):
         conn.close()
 
 
+@lru_cache(maxsize=1)
+def initialize_login_limits():
+    # Serialize first use across workers, including upgrades with an existing volume.
+    conn = get_db()
+    try:
+        conn.autocommit = False
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(48193, 1)")
+            cur.execute(
+                "CREATE TABLE IF NOT EXISTS login_attempts ("
+                "id bigserial PRIMARY KEY, account text NOT NULL, peer text NOT NULL, "
+                "attempted_at timestamptz NOT NULL DEFAULT clock_timestamp())"
+            )
+            for field in ("account", "peer", "attempted_at"):
+                cur.execute(f"CREATE INDEX IF NOT EXISTS login_attempts_{field}_idx "
+                            f"ON login_attempts ({field})")
+    finally:
+        conn.close()
+
+
+def reserve_login_attempt(username, address):
+    """Count in-flight and failed logins in the last ten minutes."""
+    initialize_login_limits()
+    account = hashlib.sha256(username.encode()).hexdigest()
+    conn = get_db()
+    try:
+        conn.autocommit = False
+        with conn, conn.cursor() as cur:
+            # Separate lock namespaces and a fixed acquisition order prevent deadlocks.
+            cur.execute("SELECT pg_advisory_xact_lock(48194, hashtext(%s))", (account,))
+            cur.execute("SELECT pg_advisory_xact_lock(48195, hashtext(%s))", (address,))
+            cur.execute("DELETE FROM login_attempts WHERE attempted_at <= "
+                        "clock_timestamp() - interval '10 minutes'")
+            cur.execute(
+                "SELECT (SELECT count(*) FROM login_attempts WHERE account = %s) AS account_count, "
+                "(SELECT count(*) FROM login_attempts WHERE peer = %s) AS peer_count",
+                (account, address),
+            )
+            counts = cur.fetchone()
+            if counts["account_count"] >= 5 or counts["peer_count"] >= 20:
+                return None
+            cur.execute("INSERT INTO login_attempts (account, peer) VALUES (%s, %s) RETURNING id",
+                        (account, address))
+            return cur.fetchone()["id"]
+    finally:
+        conn.close()
+
+
 # --- Login --------------------------------------------------------------------
 @app.route("/")
 def index():
@@ -272,12 +321,16 @@ def login():
     if request.method == "POST":
         username = request.form.get("username", "")
         password = request.form.get("password", "")
+        attempt_id = reserve_login_attempt(username, request.remote_addr or "unknown")
+        if attempt_id is None:
+            return render_template("login.html", error="Too many login attempts. Try again later."), 429
         rows = query(
             "SELECT id, username, role, password FROM users WHERE username = %s",
             (username,),
         )
         if rows and password_matches(rows[0], password):
             user = rows[0]
+            query("DELETE FROM login_attempts WHERE id = %s", (attempt_id,))
             session.clear()
             session["user_id"] = user["id"]
             session["username"] = user["username"]
