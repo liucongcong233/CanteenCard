@@ -11,7 +11,9 @@ import base64
 import hashlib
 import re
 import secrets
+import stat
 import subprocess
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 import psycopg2
@@ -511,12 +513,17 @@ def admin_export_info():
     if not has_staff_role(session, "admin"):
         return redirect(url_for("login"))
     name = request.form.get("name", "")
-    result = subprocess.run(
-        "ls -l " + EXPORT_DIR + name,
-        shell=True, capture_output=True, text=True, timeout=10,
-    )
+    if not re.fullmatch(r"transactions-[0-9]{4}-(?:0[1-9]|1[0-2])\.csv", name):
+        return render_admin("Enter a monthly export name such as transactions-2026-11.csv.")
+    try:
+        info = os.stat(os.path.join(EXPORT_DIR, name), follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            return render_admin("Export unavailable.")
+    except OSError:
+        return render_admin("Export unavailable.")
+    modified = datetime.fromtimestamp(info.st_mtime).isoformat(sep=" ", timespec="seconds")
     log(f"admin export-info name={name!r}")
-    return render_admin(result.stdout + result.stderr)
+    return render_admin(f"{name} | {info.st_size} bytes | {modified}")
 
 
 @app.route("/admin/log-count", methods=["POST"])
