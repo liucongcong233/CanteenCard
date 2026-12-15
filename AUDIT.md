@@ -10,11 +10,8 @@
 
 ## Findings
 
-One row per flaw. Every row needs an attack that **you ran yourself** on your own laptop.
-
 | # | Flaw | Where (file and function, or URL) | How to attack (exact steps or command) | What the attacker gets | Severity | Fixed? (commit) |
 |---|---|---|---|---|---|---|
-| example | Name of the flaw | `web/app.py`, function `...` | The command or the steps, so that someone else can repeat it | What you could read, change or run | Critical / High / Medium / Low | `abc1234` or "no" |
 | 1 | Unsalted MD5 password storage | `web/app.py`: `hash_password()`, `login()`, and account creation in `admin_users()` | At baseline `45cf2e5`, hashing the same synthetic password twice produced the same MD5 digest. To repeat with the baseline app running: `docker compose exec -T web python -c "from app import hash_password; print(hash_password('class-test-only') == hash_password('class-test-only'))"` prints `True`. The repaired helper returns independent salts. | Someone with a copy of the users table can identify reused passwords and test guesses offline at low cost. | High | `43401bf` |
 | 2 | Signing keys shipped with the application | `web/app.py` configuration and `docker-compose.yml` web environment | At `43401bf`, we compared the signing-key settings in both files with the running web container. A normal student login used the JWT key from the source code and the Flask key from Compose. Both values were in Git. | Anyone with those keys could sign API tokens or session cookies that the application would trust. | High | `67d4207` |
 | 3 | Forms lacked cross-site request forgery (CSRF) protection | `web/app.py`, `/login`, `/transfer`, and the cashier and admin forms | At `67d4207`, we opened `/login`, signed in as the sample student, and opened `/wallet` to inspect the form that posts to `/transfer`. Neither form had a CSRF field. The transfer handler accepted the session cookie as proof of identity without checking the origin of the action. | A third party could cause a transfer if the student's browser sent its session cookie with the request. | High | `71f1d87` |
@@ -24,7 +21,37 @@ One row per flaw. Every row needs an attack that **you ran yourself** on your ow
 | 7 | Insecure direct object reference in receipt API | `web/app.py`, `api_receipt()` (`/api/receipt/<id>`) | Sign in as `alice` and request `/api/receipt/1`, which is a receipt between other seeded users. The vulnerable API returns the receipt to any authenticated account. | An authenticated user can read other users' transaction amounts and private messages. | High | `886b45d` |
 | 8 | Invalid and unaffordable transfers bypass money rules | `web/app.py`, `parse_amount()` and `transfer()` (`/transfer`) | Sign in as `alice` and submit a transfer to `bob` with amount `-5.00`, then try an amount greater than Alice's balance. The vulnerable route credits negative transfers to the sender and permits an unaffordable positive transfer to create a negative balance. | A student can increase their balance without authorization and debit another student's card. | High | `4f75d63` |
 
-For findings 5–8, I ran post-fix Flask test-client checks for bound search parameters, escaped messages, receipt ownership, amount validation, transfer rollback, and a successful transfer. These checks used a mocked database. Docker was unavailable during this session, so the baseline and repaired behavior still needs to be confirmed against the real PostgreSQL service before treating these findings as fully proven.
+## Additional issues reviewed locally
+
+These four rows record the affected code, the risk, the checks actually performed and the fix. The course requires a team member's own baseline demonstration for a formal finding. The group has supplied no additional personal demonstration records for these rows.
+
+| Issue | Location | Baseline evidence and repaired behavior | Impact and severity | Fix |
+|---|---|---|---|---|
+| Cashier role missing from the web top-up | `web/app.py`, `/topup` | On `45cf2e5`, an observer recorded the authorization call during an ordinary cashier top-up. The route checked login without specifying a role. On the repair, a cashier could add €1.00 and a student request left the card balance unchanged. | **High.** A student who could credit a card would control its spending balance. | `d066117` |
+| Shell used for monthly export metadata | `web/app.py`, `/admin/export-info` | On `45cf2e5`, a normal request for the sample November export invoked a shell. The repair read the sample file's size and date directly and refused `notes.txt`. | **High.** An administrator's filename could affect the command run with the web process's permissions. | `f5d1936` |
+| Missing login rate limits | `web/app.py`, `/login` | At `9661e71`, the login handler verified passwords without an attempt limit. On the repair, a test fixture placed the account one failure short of its limit. One failed login brought it to the limit. A valid login for that account from a different address then received 429. A separate address at its own limit also received 429 for a different account. | **Medium.** Repeated guesses raise the chance of taking over a weak account. | `67d5d3a` |
+| Database and administrator credentials retained in Git history | Deployment configuration and administrator seed | An offline comparison found that both historical values still matched `9661e71`: one matched the Compose database setting and the other's digest matched the seeded administrator record. Only the match results were recorded. An isolated deployment verified fresh credentials and rotation on upgrade. | **Critical.** Disclosure affects the database role and the original administrator account, including access to card and transaction records. | `ba5e324` |
+
+## Student route verification with PostgreSQL 15
+
+The earlier checks for rows 5–8 used a mocked database. A second run used Flask's test client against a disposable PostgreSQL 15 database. The baseline comparisons below used the application and templates from `45cf2e5`. The repaired application used the code in `ba5e324`.
+
+| Row | Baseline observation | Result after repair |
+|---|---|---|
+| 5 – Search | Searching for an ordinary test surname containing an apostrophe produced an error. | The same query returned HTTP 200 and a result row for the student, including the apostrophe. |
+| 6 – Wallet messages | The recipient's wallet returned the raw less-than sign and ampersand in the stored note `Lunch < 5 & coffee`. | The same note appeared as escaped HTML in the recipient's wallet. The test inspected the response body. |
+| 7 – Receipts | During a participant's own receipt request, the database lookup received only the receipt ID. | For one test receipt the sender and recipient each received 200, a third student received 404 and an anonymous client received 401. |
+| 8 – Transfers | The original amount parser accepted zero. | A €2.50 transfer from two €20.00 starting balances produced €17.50 and €22.50 and one receipt. Negative, zero, excess-precision and unaffordable amounts each left both balances and the receipt count unchanged. |
+
+These observations cover the database-backed behavior described above. They do not establish that a team member personally demonstrated every attack in the original findings table.
+
+## Deployment and login checks
+
+A fresh test stack returned 200 from its HTTP health endpoint. The original student account opened its €20.00 wallet, and the provisioned administrator could open user management. The database and administrator received independent credentials. On the same disposable data volume, the test replaced the database and administrator credentials with throwaway values and simulated an installation awaiting migration. After restarting, the application could connect with the deployment credential, the seed administrator's stored verifier matched the provisioned password, the test receiver retained €24.00 and the original test transfer receipt remained. No historical password was used to sign in.
+
+The login window is ten minutes, with thresholds of five attempts per account and twenty per client address. Advancing the test records beyond the window restored a valid login. With one account slot left, two concurrent reservations obtained exactly one slot.
+
+## Earlier verification records
 
 For finding 1, we checked the stored password format in PostgreSQL. After a failed login, the seeded student's password was still in legacy format. The first successful login upgraded it to scrypt. After logout the same account could sign in again, and an incorrect password was still rejected. New accounts use scrypt immediately. Other legacy accounts migrate individually on their next successful login.
 
@@ -52,4 +79,4 @@ The following checks ran on the repaired code using Flask's test client and an i
 
 ## The most severe flaw
 
-Three sentences: which flaw, why it is the worst one, and how you fixed it.
+The original Git history exposed credentials for both the database role and the seeded administrator. We rank this first because the database role could alter balances and transaction records directly, including the records a reviewer would rely on to detect a change. The fix provisions separate passwords for each deployment, rotates the credentials on existing installations, and removes the password baked into the web image.
