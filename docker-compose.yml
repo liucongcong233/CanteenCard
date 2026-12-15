@@ -1,17 +1,24 @@
 services:
   db:
     image: postgres:15
+    entrypoint: ["bash", "/opt/start-postgres.sh"]
+    command: ["postgres"]
+    depends_on:
+      signing-keys:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: canteencard
       POSTGRES_USER: canteencard
-      POSTGRES_PASSWORD: canteen_pg_pw_2025
+      POSTGRES_PASSWORD_FILE: /db-credentials/password
     volumes:
       - pgdata:/var/lib/postgresql/data
+      - db_credentials:/db-credentials:ro
+      - ./db/start-postgres.sh:/opt/start-postgres.sh:ro
       - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U canteencard -d canteencard"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U canteencard -d canteencard"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -25,9 +32,12 @@ services:
       - |
         python -B /init-signing-keys.py /keys/keys.json
         chown 10001:10001 /keys/keys.json
+        python -B /provision-passwords.py
     volumes:
       - ./web/signing_keys.py:/init-signing-keys.py:ro
       - signing_keys:/keys
+      - db_credentials:/db-credentials
+      - ./web/provision_passwords.py:/provision-passwords.py:ro
 
   web:
     build: ./web
@@ -35,10 +45,11 @@ services:
       DB_HOST: db
       DB_NAME: canteencard
       DB_USER: canteencard
-      POSTGRES_PASSWORD: canteen_pg_pw_2025
+      POSTGRES_PASSWORD_FILE: /db-credentials/password
+      CANTEENCARD_ADMIN_PASSWORD_FILE: /run/canteencard-keys/admin-password
       CANTEENCARD_SIGNING_KEYS_FILE: /run/canteencard-keys/keys.json
     ports:
-      - "8081:5000"
+      - "127.0.0.1:8081:5000"
     depends_on:
       signing-keys:
         condition: service_completed_successfully
@@ -46,7 +57,9 @@ services:
         condition: service_healthy
     volumes:
       - signing_keys:/run/canteencard-keys:ro
+      - db_credentials:/db-credentials:ro
 
 volumes:
   pgdata:
+  db_credentials:
   signing_keys:

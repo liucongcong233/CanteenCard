@@ -26,6 +26,8 @@ The first start builds the image, starts PostgreSQL and loads the seed data.
 Compose also generates separate JWT and Flask session signing keys in the local
 `signing_keys` volume. Rebuilding the web container reuses this pair. Replacing
 the keys invalidates existing API tokens and browser sessions.
+Compose also provisions independent database and administrator passwords. On upgrade, the database role and original administrator account receive the deployment credentials. The existing card balances, receipts and student logins are retained. The administrator password is in the protected file `/run/canteencard-keys/admin-password` inside the web container. Back up the credential volumes together with the database.
+
 When it is ready, open:
 
 ```

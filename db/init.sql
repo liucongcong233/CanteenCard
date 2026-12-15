@@ -22,7 +22,7 @@ CREATE TABLE transactions (
 );
 
 -- admin (id 1), cashiers (ids 2..3)
-INSERT INTO users (username,password,role,balance) VALUES ('admin','6ada084e96f5b497ba8b397fd641e9f5','admin',0);
+INSERT INTO users (username,password,role,balance) VALUES ('admin','pending-provisioning','admin',0);
 INSERT INTO users (username,password,role,balance) VALUES ('cashier.wu','c378985d629e99a4e86213db0cd5e70d','cashier',0);
 INSERT INTO users (username,password,role,balance) VALUES ('cashier.diaz','4c39e90d6a5c38a3f8a9b1f05840f240','cashier',0);
 

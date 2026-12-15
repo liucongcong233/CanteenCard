@@ -13,6 +13,7 @@ import re
 import secrets
 import stat
 import subprocess
+from pathlib import Path
 from functools import lru_cache
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -31,7 +32,9 @@ from signing_keys import load_signing_keys
 DB_HOST = os.environ.get("DB_HOST", "db")
 DB_NAME = os.environ.get("DB_NAME", "canteencard")
 DB_USER = os.environ.get("DB_USER", "canteencard")
-DB_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "")
+password_file = os.environ.get("POSTGRES_PASSWORD_FILE")
+DB_PASSWORD = (Path(password_file).read_text(encoding="ascii").strip()
+               if password_file else os.environ.get("POSTGRES_PASSWORD", ""))
 JWT_SECRET, SECRET_KEY = load_signing_keys()
 
 LOG_FILE = os.environ.get("CANTEENCARD_LOG", "/var/log/canteencard/app.log")
@@ -102,6 +105,36 @@ def password_matches(user, password):
         return check_password_hash(stored, password)
     except ValueError:
         return False
+
+
+def provision_seed_admin():
+    """Rotate the original administrator credential once per managed password."""
+    path = os.environ.get("CANTEENCARD_ADMIN_PASSWORD_FILE")
+    if not path:
+        return
+    password = Path(path).read_text(encoding="ascii").strip()
+    if len(password) < 32:
+        raise RuntimeError("The generated admin password file is incomplete.")
+    fingerprint = hashlib.sha256(password.encode()).hexdigest()
+    conn = get_db()
+    try:
+        conn.autocommit = False
+        with conn, conn.cursor() as cur:
+            cur.execute("SELECT pg_advisory_xact_lock(48193, 2)")
+            cur.execute("CREATE TABLE IF NOT EXISTS managed_admin_password "
+                        "(id integer PRIMARY KEY CHECK (id = 1), fingerprint text NOT NULL)")
+            cur.execute("SELECT fingerprint FROM managed_admin_password WHERE id = 1")
+            record = cur.fetchone()
+            if record and record["fingerprint"] == fingerprint:
+                return
+            cur.execute("UPDATE users SET password = %s "
+                        "WHERE id = 1 AND username = 'admin' AND role = 'admin'",
+                        (hash_password(password),))
+            cur.execute("INSERT INTO managed_admin_password VALUES (1, %s) "
+                        "ON CONFLICT (id) DO UPDATE SET fingerprint = EXCLUDED.fingerprint",
+                        (fingerprint,))
+    finally:
+        conn.close()
 
 
 # --- API tokens (JWT, HS256) --------------------------------------------------
@@ -602,4 +635,5 @@ def healthz():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    provision_seed_admin()
+    app.run(host="0.0.0.0", port=5000)
