@@ -6,7 +6,7 @@
 |---|---|
 | ZHOU YI | KevinChou0412 |
 | WU SIYUAN | 1974932179 |
-|  |  |
+| LIU CONGWEN | liucongcong233 |
 
 ## Findings
 
@@ -37,6 +37,18 @@ In two fresh temporary key directories, the initializer from `67d4207` generated
 After the fix, transfer requests with a missing or incorrect token returned 403 and left both test balances and the receipt count unchanged. A valid €1.00 transfer between temporary PostgreSQL accounts changed their balances from €20.00 each to €19.00 and €21.00 and created one receipt. The cashier API accepted a session request with a valid CSRF token and a separate request authenticated by Bearer token. Opening the logout page kept the session active until confirmation. [Transfer and route checks](evidence/csrf-transfer-results.png)
 
 For finding 4, we rebuilt the web service with the existing database and signing keys. The application ran as `canteencard` (UID and GID 10001). It could append a login event to its log and read the monthly export. It could no longer write its source or read the backup, and the host checkout was no longer mounted. A session and an API token issued before the rebuild still opened the student's wallet and receipt. With an empty key directory, the initializer created both keys and the web process read them as UID 10001.
+
+## Cashier and admin review (LIU CONGWEN)
+
+The web top-up handler at `119d6e8` checked only that the caller had signed in. `d066117` requires the caller to hold the staff role for each operation and checks that the account is still active. `6ac2db9` commits the card balance and its receipt together and enforces the balance ceiling.
+
+The monthly export tool at `119d6e8` passed the submitted filename to a shell. `f5d1936` reads the size and modification time of a regular monthly export file directly. The log-count tool already passes the search term as a separate argument after the option delimiter. `605622e` validates usernames, passwords, roles and user IDs in account management.
+
+The following checks ran on the repaired code using Flask's test client and an isolated PostgreSQL 15 database.
+
+- A student and an admin each submitted the cashier form with a valid form token. Both requests redirected to login. The test card stayed at €0.00 with zero receipts. A cashier added €2.50 through the form and €1.25 through the API. The card then held €3.75 with two receipts.
+- The API refused invalid amounts, excess decimal precision, an unknown card and a cashier as the target. A temporary database constraint forced one receipt write to fail. The previous balance and receipt count survived the rollback. With room for exactly €1.00, two concurrent €1.00 requests returned 200 and 400. The final balance was €999999.99 with one new receipt.
+- An admin created a student who could sign in, deleted the student, read the sample monthly export's size and date, and counted a unique log entry once. The export tool handled a missing monthly file and rejected an unrelated filename. All four admin routes refused a cashier. After the admin deleted the test cashier, its existing session and API token lost cashier access.
 
 ## The most severe flaw
 
